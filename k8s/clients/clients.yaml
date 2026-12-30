@@ -1,7 +1,6 @@
-# Who can use the proxy. A client is a ConfigMap of this namespace, whose name is the id of the client:
-#   labels: { llm-client: "true" }
-#   data:   { project: orders, sha256: <SHA-256 of "Bearer <secret>", in hexadecimal> }
-# The gateway looks for its clients in Valkey: this Deployment copies them there, every 5 seconds.
+# Who can use the proxy: the Secret llm-clients, which comes from Vault with SECRETS_MODE=vault. One key per client, its id:
+#   orders.assistant: {"project": "orders", "sha256": "<SHA-256 of "Bearer <secret>", in hexadecimal>"}
+# The gateway only looks for its clients in Valkey: this Deployment copies them there.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -16,15 +15,16 @@ kind: ServiceAccount
 metadata:
   name: clients-sync
 ---
-# Not the Secrets: it does not need them
+# Only this Secret
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: clients-sync
 rules:
   - apiGroups: [""]
-    resources: [configmaps]
-    verbs: [list]
+    resources: [secrets]
+    resourceNames: [llm-clients]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

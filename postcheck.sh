@@ -9,7 +9,7 @@ client=postcheck
 tunnel=
 clean() {
 	[ -z "$tunnel" ] || kill "$tunnel" 2>/dev/null
-	kn delete configmap "$client" --ignore-not-found >/dev/null 2>&1
+	./client.sh delete "$client" >/dev/null 2>&1
 	rm -rf "$dir"
 }
 
@@ -81,6 +81,10 @@ unknown() { ! known; }
 check_access() {
 	local status
 	section Access
+	if [ "$SECRETS_MODE" = vault ] && [ -z "${VAULT_TOKEN:-}" ]; then
+		skip "Access, models and policies" "They need a test client: set VAULT_TOKEN in project.env"
+		return 1
+	fi
 	secret=$(./client.sh add "$client" 2>/dev/null | awk '$1 == "secret:" {print $2}')
 	if [ -n "$secret" ] && until_ok 40 known; then
 		ok "A new client is accepted"
@@ -99,7 +103,7 @@ check_models() {
 	section Models
 	while read -r name rest; do
 		names+=("$name")
-		call "model-$n" "$client" "$secret" "$(body "$name" "How much is $RANDOM + $RANDOM?")" >"$dir/model-$n.status" &
+		call "model-$n" "$client" "$secret" "$(body "$name" "Convert $RANDOM miles to kilometers.")" >"$dir/model-$n.status" &
 		pids+=($!)
 		n=$((n + 1))
 	done < <(models)
@@ -157,7 +161,7 @@ check_policies() {
 }
 
 check_removal() {
-	kn delete configmap "$client" --ignore-not-found >/dev/null 2>&1
+	./client.sh delete "$client" >/dev/null 2>&1
 	if until_ok 40 unknown; then ok "A deleted client is refused"; else fail "A deleted client is still accepted" "kubectl -n $LLM_NAMESPACE logs deployment/clients-sync --tail=20"; fi
 }
 

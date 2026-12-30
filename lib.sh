@@ -76,9 +76,6 @@ vault() {
 kn() { kubectl -n "$LLM_NAMESPACE" "$@"; }
 stop() { echo "$1" >&2; exit 1; }
 
-# Prints the values of secrets.env that are not empty, as JSON. Never display it
-secret_values() { jq -Rn -f secrets/env.jq secrets.env; }
-
 # Prints the models of the proxy: name for the clients, model of OpenRouter, price of the input and of the output
 models() { kubectl create --dry-run=client --validate=false -o json -f k8s/api.yaml 2>/dev/null | jq -r 'select(.kind == "API") | .spec.assembly.execute[].llmRouter // empty
 	| .deployments[].models[] | [.modelName, .providerModel, .pricing.inputPer1k, .pricing.outputPer1k] | @tsv'; }

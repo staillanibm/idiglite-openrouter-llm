@@ -45,8 +45,8 @@ check_values() {
 	fi
 	if [ "$bad" -eq 0 ] && [ "$MAX_REPLICAS" -le "$MIN_REPLICAS" ]; then fail "MAX_REPLICAS must be greater than MIN_REPLICAS"; bad=1; fi
 	[ "$bad" -eq 1 ] || ok "The values are valid"
-	if [ -n "${VAULT_TOKEN:-}" ] && [ -n "$(find project.env \( -perm -040 -o -perm -004 \))" ]; then
-		warn "Other users of this machine can read project.env, which holds VAULT_TOKEN" "chmod 600 project.env"
+	if [ -n "${OPENROUTER_API_KEY:-}${VAULT_TOKEN:-}" ] && [ -n "$(find project.env \( -perm -040 -o -perm -004 \))" ]; then
+		warn "Other users of this machine can read project.env, which holds secrets" "chmod 600 project.env"
 	fi
 	if out=$(bash -o pipefail -c "$RENDER && $RENDER_VAULT_SECRETS" 2>&1 >/dev/null); then
 		ok "The manifests can be rendered"
@@ -144,18 +144,13 @@ check_needs() {
 }
 
 check_secrets() {
-	local out
+	local out status
 	section Secrets
-	if [ -f secrets.env ] && [ -n "$(find secrets.env \( -perm -040 -o -perm -004 \))" ]; then
-		warn "Other users of this machine can read secrets.env" "chmod 600 secrets.env"
-	fi
 	if [ "$SECRETS_MODE" = local ]; then
-		if [ ! -f secrets.env ]; then
-			fail "secrets.env is missing" "cp secrets.env.example secrets.env && chmod 600 secrets.env, then fill it in"
-		elif ! bash -o pipefail -c "$RENDER_LOCAL_SECRETS" >/dev/null 2>"$dir/error"; then
-			fail "secrets.env is not valid: $(sed -E 's/^jq: error \(at [^)]*\): //' "$dir/error" | tail -n1)" "Compare it with secrets.env.example"
+		if [ -n "${OPENROUTER_API_KEY:-}" ]; then
+			ok "project.env has the key of OpenRouter"
 		else
-			ok "secrets.env has the key of OpenRouter"
+			fail "OPENROUTER_API_KEY is empty in project.env" "https://openrouter.ai/settings/keys"
 		fi
 		return
 	fi
@@ -165,9 +160,17 @@ check_secrets() {
 		return
 	fi
 	ok "The ClusterSecretStore $VAULT_STORE_NAME is ready"
+	if [ -n "${VAULT_TOKEN:-}" ]; then
+		status=$(vault auth/token/lookup-self 2>/dev/null) || status="no answer"
+		if [ "$status" != 200 ]; then
+			fail "Vault does not accept VAULT_TOKEN at $VAULT_ADDR: $status" "Fix VAULT_ADDR, VAULT_CACERT or VAULT_TOKEN in project.env"
+			return
+		fi
+		ok "Vault accepts VAULT_TOKEN"
+	fi
 	if [[ $(condition externalsecret.external-secrets.io/openrouter Ready -n "$LLM_NAMESPACE") == True* ]]; then
 		ok "Vault has the key of OpenRouter"
-	elif [ -n "${VAULT_TOKEN:-}" ] && [ -f secrets.env ] && secret_values | jq -e 'has("OPENROUTER_API_KEY")' >/dev/null 2>&1; then
+	elif [ -n "${VAULT_TOKEN:-}" ] && [ -n "${OPENROUTER_API_KEY:-}" ]; then
 		ok "make deploy will write the key of OpenRouter to Vault"
 	else
 		skip "Vault has the key of OpenRouter" "make deploy will tell. It must be at $VAULT_LLM_PATH, in OPENROUTER_API_KEY"

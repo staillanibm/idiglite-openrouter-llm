@@ -54,13 +54,12 @@ OpenRouter.
 ## Deploy
 
 ```bash
-cp project.env.example project.env                                # then set this cluster's values
-cp secrets.env.example secrets.env && chmod 600 secrets.env       # then set the key of OpenRouter
+cp project.env.example project.env && chmod 600 project.env      # then set this cluster's values and the key of OpenRouter
 make deploy       # runs make precheck first
 make postcheck
 ```
 
-Git ignores both files.
+Git ignores `project.env`.
 
 | Variable | Meaning |
 |---|---|
@@ -73,14 +72,15 @@ Git ignores both files.
 | `PII_ADAPTER_URL`, `GUARDRAIL_ADAPTER_URL` | The two adapters, over HTTPS |
 | `TLS_ISSUER_KIND`, `TLS_ISSUER_NAME` | The issuer of their certificates |
 | `OTLP_ENDPOINT` | Where the traces go, in OTLP over gRPC |
-| `SECRETS_MODE` | Where the key of OpenRouter comes from: `local` or `vault` |
+| `OPENROUTER_API_KEY` | The key of OpenRouter |
+| `SECRETS_MODE` | Where the proxy reads this key: `local`, in the cluster, or `vault` |
 | `VAULT_STORE_NAME`, `VAULT_LLM_PATH` | The `ClusterSecretStore`, and the path of the key in Vault |
-| `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_CACERT` | Only for `make` to write `secrets.env` to Vault |
+| `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_CACERT` | For `make deploy` to write the key to Vault, and for `make client` |
 
-With `SECRETS_MODE=local`, the key goes from `secrets.env` to the cluster.
+With `SECRETS_MODE=local`, the key goes from `project.env` to the cluster.
 
-With `SECRETS_MODE=vault`, External Secrets reads it in Vault, at `VAULT_LLM_PATH`, in the property `OPENROUTER_API_KEY`. Write it there
-yourself, or set `VAULT_TOKEN` and let `make deploy` copy `secrets.env`.
+With `SECRETS_MODE=vault`, External Secrets reads it in Vault, at `VAULT_LLM_PATH`, in the property `OPENROUTER_API_KEY`. With
+`VAULT_TOKEN`, `make deploy` writes it there from `project.env`. Without a token, write it there yourself.
 
 ## Give an access
 
@@ -92,18 +92,16 @@ make client-delete NAME=team-a      # refused 10 seconds later at most
 
 `make client` on an existing name replaces its secret: the former one stops working.
 
-A tool can do the same. A client is a `ConfigMap` of the namespace of the proxy, which only holds the hash of the secret:
+With `SECRETS_MODE=vault`, the clients are in Vault, and these commands need `VAULT_TOKEN`. A tool can write there too, one secret per client:
 
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: orders.assistant                # the id of the client
-  labels: { llm-client: "true" }
-data:
-  project: orders                       # who pays: its clients share the spend limit and the cache
-  sha256: 9f86d081884c7d65...           # of "Bearer <secret>", in hexadecimal
-```
+| | |
+|---|---|
+| Path | `<LLM_NAMESPACE>/provisioned/clients/<id of the client>`, such as `llm-openrouter/provisioned/clients/orders.assistant` |
+| `project` | Who pays, such as `orders`: the clients of a project share its spend limit and its cache |
+| `sha256` | The hash of `Bearer <secret>`, in hexadecimal. The proxy never has the secret |
+
+External Secrets reads them every 30 seconds, into the Secret `llm-clients`. With `SECRETS_MODE=local`, the clients are only in this Secret.
+Then `clients-sync` copies them to Valkey, the only place where the gateway looks for them.
 
 The address to give to the client is in the `ConfigMap` `llm-proxy`.
 
@@ -113,7 +111,7 @@ The address to give to the client is in the `ConfigMap` `llm-proxy`.
 |---|---|
 | `make precheck`, `make deploy`, `make postcheck` | Check, deploy, check the result |
 | `make client`, `make client-list`, `make client-delete` | Manage the clients |
-| `make secrets` | After a change of `secrets.env` |
+| `make secrets` | After a change of the key |
 | `make build` | Print the manifests |
 | `make destroy CONFIRM=yes` | Delete the proxy and the access of its clients |
 
@@ -128,5 +126,7 @@ The address to give to the client is in the `ConfigMap` `llm-proxy`.
   answer, every call is refused. If Valkey does not answer, too.
 - The cache keeps the redacted prompts and the answers in Valkey for an hour.
 - The guardrail sometimes blocks a harmless request, mostly short orders such as "Answer with the word pong".
+- A change of `SECRETS_MODE` does not move the clients: give them their access again.
+- `make destroy` leaves in Vault the key and the clients.
 - An access stops an hour after the Deployment `clients-sync`, which copies the clients to Valkey.
 - Inside the cluster, the calls to the proxy are not encrypted.

@@ -18,7 +18,7 @@ RENDER := kubectl kustomize k8s | flux envsubst --strict
 APPLY  := kubectl apply --server-side --force-conflicts
 RENDER_VAULT_SECRETS := kubectl kustomize secrets/vault | flux envsubst --strict
 # Contains the secrets: never print it
-RENDER_LOCAL_SECRETS := jq -Rn -f secrets/env.jq secrets.env | jq -f secrets/local.jq
+RENDER_LOCAL_SECRETS := jq -n -f secrets/local.jq
 
 help: ## Show this help
 	grep -E '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'

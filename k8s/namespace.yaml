@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${LLM_NAMESPACE}
+  labels:
+    # The platform lets it reach Valkey, the embedding service and the adapters
+    idig.datapower.ibm.com/lite: "true"

@@ -1,0 +1,39 @@
+# To OpenRouter: trusts only the roots that can sign openrouter.ai, in ca-roots.pem. It is behind Cloudflare, which uses Google
+# Trust Services or Let's Encrypt. If the calls fail on the certificate one day, add the new root there
+apiVersion: nano.datapower.ibm.com/v1alpha1
+kind: TlsClientProfile
+metadata:
+  name: openrouter
+spec:
+  versions: [TLSv1.2, TLSv1.3]
+  serverAuth:
+    caSourceRefs:
+      - configMap:
+          name: openrouter-ca
+          keys: [ca.crt]
+---
+# To the adapters: this certificate is not used, it only brings the CA of the issuer in this namespace
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: internal-ca
+spec:
+  secretName: internal-ca
+  privateKey: { algorithm: ECDSA, size: 256 }
+  dnsNames:
+    - internal-ca.${LLM_NAMESPACE}.invalid
+  issuerRef:
+    kind: ${TLS_ISSUER_KIND}
+    name: ${TLS_ISSUER_NAME}
+---
+apiVersion: nano.datapower.ibm.com/v1alpha1
+kind: TlsClientProfile
+metadata:
+  name: internal-ca
+spec:
+  versions: [TLSv1.2, TLSv1.3]
+  serverAuth:
+    caSourceRefs:
+      - secret:
+          name: internal-ca
+          keys: [ca.crt]

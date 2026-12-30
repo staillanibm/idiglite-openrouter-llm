@@ -1,0 +1,17 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gateway
+spec:
+  parentRefs:
+    - name: ${GATEWAY_NAME}
+      namespace: ${GATEWAY_NAMESPACE}
+  hostnames:
+    - ${LLM_HOSTNAME}
+  rules:
+    # A long answer takes minutes: some Gateways, such as Envoy Gateway, stop at 15 seconds by default
+    - timeouts:
+        request: 300s
+      backendRefs:
+        - name: gateway
+          port: 8080

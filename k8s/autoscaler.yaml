@@ -1,0 +1,15 @@
+# The operator turns this into a HorizontalPodAutoscaler
+apiVersion: nano.datapower.ibm.com/v1alpha1
+kind: AutoScaleConfig
+metadata:
+  name: gateway
+spec:
+  enabled: true
+  target:
+    kind: IdigRuntime
+  hpa:
+    enabled: true
+    minReplicas: ${MIN_REPLICAS}
+    maxReplicas: ${MAX_REPLICAS}
+    targetUtilization:
+      cpu: 80

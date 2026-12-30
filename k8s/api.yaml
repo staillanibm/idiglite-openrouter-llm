@@ -1,0 +1,171 @@
+# What happens to each call, in this order
+apiVersion: nano.datapower.ibm.com/v1alpha1
+kind: API
+metadata:
+  name: llm-api
+spec:
+  # The traces have the details of each call, not the prompts nor the answers
+  telemetry:
+    verbosity:
+      - level: normal
+  definition:
+    OpenAPIv3.0:
+      configMap: llm-openapi
+  assembly:
+    execute:
+      # Two standard headers, which the OpenAI SDKs send from organization and api_key
+      - title: read the id and the secret of the client
+        extractIdentity:
+          namespace: client
+          credentialType:
+            apiKey:
+              clientId:
+                httpHeader:
+                  name: OpenAI-Organization
+              clientSecret:
+                httpHeader:
+                  name: Authorization
+      - title: refuse the unknown clients and the wrong secrets
+        authenticate:
+          namespace: client
+          operation:
+            subscription: {}
+      - title: apply the plan of the client
+        authorize:
+          namespace: client
+          operation:
+            subscription: {}
+      - title: read the body
+        parse:
+          inputMessage: request
+          documentType:
+            json: {}
+      # First, so that the cache, the guardrail, the traces and OpenRouter only see the redacted prompt. If the adapter does not
+      # answer, the gateway goes on with its own rules: no setting makes it refuse the call
+      - title: redact the personal data
+        pii:
+          mode: request
+          scope:
+            action: redact
+          customRules:
+            - name: iban
+              pattern: '\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b'
+          llmDetection:
+            provider:
+              kind: openaiCompatible
+              providerName: idig-pii-adapter
+            providerModel: pii-classifier
+            apiBase: ${PII_ADAPTER_URL}
+            tlsClientProfile: internal-ca
+            timeoutMs: 5000
+            authentication:
+              - fromSecret:
+                  secretName: pii-adapter
+                  secretKey: token
+      # Before the limits: an answer from the cache costs nothing
+      - title: answer the repeats from the cache
+        agwCache:
+          name: ${LLM_NAMESPACE}-cache
+          # Each project has its own cache. Each model too: the prompts alone are compared
+          partitionBy:
+            - jsonata: { value: "$body('request').model" }
+          exact:
+            enabled: true
+            expire:
+              static: { seconds: 3600 }
+          semantic:
+            enabled: true
+            similarityThreshold: 0.95
+            embedding:
+              local: {}
+            expire:
+              static: { seconds: 3600 }
+      # If the adapter does not answer, the call is refused
+      - title: block the dangerous requests
+        delegation:
+          endpoint: ${GUARDRAIL_ADAPTER_URL}
+          onError: fail_closed
+          permittedEffects: [pass, block]
+          envelope:
+            includeBody: true
+          timeoutMs: 20000
+          tlsClientProfile: internal-ca
+      # The call that crosses a limit is still served, the next ones get 429
+      - title: limit the spend of the day
+        CostLimit:
+          name: ${LLM_NAMESPACE}-cost
+          limits:
+            - inline:
+                name: per-day
+                max: ${COST_LIMIT_USD_PER_DAY}
+                intervalLen: 1
+                intervalUnit: day
+            # The clients of a project share it
+            - inline:
+                name: per-project-per-day
+                max: ${COST_LIMIT_USD_PER_PROJECT_PER_DAY}
+                intervalLen: 1
+                intervalUnit: day
+                dynamicValue: "$groupId()"
+          target: all
+      - title: call OpenRouter
+        llmRouter:
+          # Without it, the answer comes in one piece even with "stream": true
+          streamingEnabled: true
+          # A new try would start the answer again, and be billed again
+          numRetries: 0
+          deployments:
+            - id: openrouter
+              provider:
+                kind: openaiCompatible
+                providerName: openrouter
+              apiBase: https://openrouter.ai/api/v1
+              tlsClientProfile: openrouter
+              authentication:
+                - fromSecret:
+                    secretName: openrouter
+                    secretKey: api-key
+              # modelName: what the clients ask for. providerModel: the model of OpenRouter
+              # pricing: dollars per 1,000 tokens. The limits and the traces use it; make precheck compares it with OpenRouter
+              # timeoutMs: for a whole answer that is not streamed
+              models:
+                - modelId: claude-opus
+                  modelName: claude-opus-5.6
+                  providerModel: anthropic/claude-opus-5.6
+                  timeoutMs: 120000
+                  modelType: [chat]
+                  pricing: { inputPer1k: 0.004, outputPer1k: 0.02 }
+                - modelId: claude-sonnet
+                  modelName: claude-sonnet-5.6
+                  providerModel: anthropic/claude-sonnet-5.6
+                  timeoutMs: 120000
+                  modelType: [chat]
+                  pricing: { inputPer1k: 0.002, outputPer1k: 0.01 }
+                - modelId: gemini-neon
+                  modelName: gemini-4-neon
+                  providerModel: google/gemini-4-neon
+                  timeoutMs: 120000
+                  modelType: [chat]
+                  pricing: { inputPer1k: 0.003, outputPer1k: 0.015 }
+                - modelId: deepseek-flash
+                  modelName: deepseek-v4.1-flash
+                  providerModel: deepseek/deepseek-v4.1-flash-1214
+                  timeoutMs: 120000
+                  modelType: [chat]
+                  pricing: { inputPer1k: 0.00015, outputPer1k: 0.0006 }
+      # The gateway gives no type to its JSON answers, and the OpenAI SDK for Node then returns them as text
+      - title: give their type to the JSON answers
+        luaScript:
+          source: |
+            local res = context:get_message("response")
+            if res.headers:get("content-type") == nil then
+              res.headers:set("Content-Type", "application/json")
+            end
+---
+# The gateway requires a token for the personal data adapter, which does not look at it
+apiVersion: v1
+kind: Secret
+metadata:
+  name: pii-adapter
+stringData:
+  token: none

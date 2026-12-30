@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ${LLM_NAMESPACE}
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: llm-openrouter
+resources:
+  - namespace.yaml
+  - runtime.yaml
+  - autoscaler.yaml
+  - api.yaml
+  - tls.yaml
+  - httproute.yaml
+  - clients/clients.yaml
+configMapGenerator:
+  - name: llm-openapi
+    files: [openapi.json]
+  - name: openrouter-ca
+    files: [ca.crt=ca-roots.pem]
+  - name: clients-sync
+    files: [clients/sync.sh]
+generatorOptions:
+  # The resources of the gateway name these ConfigMaps in fields that Kustomize does not know
+  disableNameSuffixHash: true

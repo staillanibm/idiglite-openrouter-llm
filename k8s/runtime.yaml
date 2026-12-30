@@ -1,0 +1,77 @@
+# The gateway. The operator of the platform turns it into a Deployment and a Service named gateway
+apiVersion: idig.datapower.ibm.com/v1alpha1
+kind: IdigRuntimeConfig
+metadata:
+  name: gateway
+spec:
+  image: ${REGISTRY_URL}/idig-gw-runtime:${IDIG_VERSION}
+  imagePullPolicy: ${IMAGE_PULL_POLICY}
+  # Copied from the platform by make deploy
+  imagePullSecrets:
+    - name: idig-registry
+  replicas: ${MIN_REPLICAS}
+  logLevel:
+    all: info
+---
+apiVersion: idig.datapower.ibm.com/v1alpha1
+kind: IdigRuntime
+metadata:
+  name: gateway
+spec:
+  image: ${REGISTRY_URL}/idig-gw-runtime:${IDIG_VERSION}
+  imagePullPolicy: ${IMAGE_PULL_POLICY}
+  imagePullSecrets:
+    - name: idig-registry
+  runtimeConfigRef: gateway
+  # No replicas: they belong to the autoscaler. It compares the CPU used with this request
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  listeners:
+    - name: http
+      port: 8080
+  logLevel:
+    all: info
+  components:
+    databases:
+      valkey:
+        singlePrimary:
+          endpoint: redis://valkey.${IDIG_NAMESPACE}.svc:6379
+  rateLimitService:
+    database: valkey
+  cacheService:
+    database: valkey
+  # Recognizes a prompt close in meaning to an earlier one, with the vector index of the platform. Without it, the cache only
+  # answers the exact repeats
+  semanticCacheService:
+    database: valkey
+    indexRootPrefix: "idig:"
+    vectorIndices:
+      "idig:idx:vs:384":
+        dimension: 384
+        storePrefix: "vs:384:"
+    verifyIndicesOnStartup: false
+  embeddingService:
+    url: http://idig-embedding.${IDIG_NAMESPACE}.svc:8080
+    allowPlaintextHttp: true
+    timeoutSeconds: 5
+  openTelemetry:
+    endpoints:
+      - protocol: grpc
+        url: ${OTLP_ENDPOINT}
+        signals: { traces: true, logs: false, metrics: false }
+    attributes:
+      project: ${LLM_NAMESPACE}
+  mode:
+    apiRouter:
+      apis:
+        - llm-api
+      subscriptionService:
+        database: valkey
+      plans:
+        - name: default
+      routing:
+        domain: llm.local
+        # Part of the key of each client in Valkey, which all the proxies share: a client of another proxy is unknown here
+        subdomain: ${LLM_NAMESPACE}
+        basePath: /
